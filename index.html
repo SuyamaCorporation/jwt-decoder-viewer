@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JWT 構造ビューア（教育用）</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 min-h-screen p-4">
+<div class="max-w-4xl mx-auto">
+  <h1 class="text-2xl font-bold text-gray-800 mb-1">JWT 構造ビューア</h1>
+  <p class="text-sm text-gray-500 mb-4">Header / Payload / Signature を分割表示（署名検証なし・教育用）</p>
+
+  <div class="bg-white rounded-xl shadow p-4 mb-4">
+    <label for="jwt-input" class="block text-sm font-medium text-gray-700 mb-1">JWT 文字列を貼付け</label>
+    <textarea id="jwt-input" rows="4" class="w-full border border-gray-300 rounded p-2 font-mono text-xs" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkphbmUiLCJpYXQiOjE1MTYyMzkwMjJ9.signature"></textarea>
+    <div id="err" class="hidden mt-2 px-3 py-2 bg-red-100 text-red-700 text-sm rounded"></div>
+    <div class="mt-2 flex gap-2">
+      <button id="btn-sample" class="cursor-pointer px-3 py-1 bg-gray-200 text-gray-700 rounded text-sm hover:bg-gray-300" aria-label="サンプルJWTを挿入">サンプル挿入</button>
+      <button id="btn-clear" class="cursor-pointer px-3 py-1 bg-gray-200 text-gray-700 rounded text-sm hover:bg-gray-300" aria-label="クリア">クリア</button>
+    </div>
+  </div>
+
+  <div id="result" class="hidden">
+    <div class="bg-white rounded-xl shadow p-4 mb-4 border-l-4 border-red-400">
+      <h2 class="text-lg font-bold text-red-600 mb-2">Header</h2>
+      <pre id="header-out" class="bg-gray-900 text-red-200 p-3 rounded text-xs overflow-x-auto font-mono"></pre>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 mb-4 border-l-4 border-purple-400">
+      <h2 class="text-lg font-bold text-purple-600 mb-2">Payload</h2>
+      <pre id="payload-out" class="bg-gray-900 text-purple-200 p-3 rounded text-xs overflow-x-auto font-mono"></pre>
+      <div id="claims" class="mt-3 text-xs text-gray-700 space-y-1"></div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 mb-4 border-l-4 border-blue-400">
+      <h2 class="text-lg font-bold text-blue-600 mb-2">Signature (raw)</h2>
+      <pre id="signature-out" class="bg-gray-900 text-blue-200 p-3 rounded text-xs overflow-x-auto font-mono break-all whitespace-pre-wrap"></pre>
+      <p class="mt-2 text-xs text-gray-500">※ 本ツールは署名検証を行いません</p>
+    </div>
+  </div>
+
+  <div class="bg-yellow-50 border border-yellow-300 rounded-xl p-4 mb-4">
+    <p class="text-sm text-yellow-900"><strong>注記:</strong> 本ツールは <strong>署名検証を行いません</strong>。JWT の構造観察・学習用です。本番環境では必ず検証済みライブラリ（jose / jsonwebtoken 等）を利用してください。</p>
+  </div>
+
+  <p class="text-xs text-gray-400 text-center">ローカル処理のみ・外部送信なし</p>
+</div>
+
+<script>
+const STORAGE_KEY = 'app-factory-jwt-decoder-viewer-v1';
+
+function base64UrlDecode(s){
+  s = s.replace(/-/g,'+').replace(/_/g,'/');
+  while (s.length % 4) s += '=';
+  try {
+    const bin = atob(s);
+    const bytes = new Uint8Array(bin.length);
+    for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch(e){
+    throw new Error('Base64URL デコード失敗');
+  }
+}
+
+function formatJST(unix){
+  const d = new Date(unix * 1000);
+  const opt = { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', timeZone:'Asia/Tokyo' };
+  return new Intl.DateTimeFormat('ja-JP', opt).format(d) + ' JST';
+}
+
+function showErr(msg){
+  const el = document.getElementById('err');
+  if (msg){ el.textContent = msg; el.classList.remove('hidden'); document.getElementById('result').classList.add('hidden'); }
+  else { el.classList.add('hidden'); el.textContent=''; }
+}
+
+function decodeJwt(jwt){
+  const parts = jwt.trim().split('.');
+  if (parts.length !== 3) throw new Error('JWT は 3 セクション必要（' + parts.length + ' 個しか見つかりません）');
+  if (!parts[0] || !parts[1]) throw new Error('Header / Payload が空です');
+
+  let header, payload;
+  try { header = JSON.parse(base64UrlDecode(parts[0])); } catch(e){ throw new Error('Header の JSON パース失敗: ' + e.message); }
+  try { payload = JSON.parse(base64UrlDecode(parts[1])); } catch(e){ throw new Error('Payload の JSON パース失敗: ' + e.message); }
+
+  return { header, payload, signature: parts[2] };
+}
+
+function renderClaims(payload){
+  const claims = [];
+  if (payload.exp) claims.push(`<div><strong>exp</strong> (有効期限): ${payload.exp} → ${formatJST(payload.exp)}</div>`);
+  if (payload.iat) claims.push(`<div><strong>iat</strong> (発行時刻): ${payload.iat} → ${formatJST(payload.iat)}</div>`);
+  if (payload.nbf) claims.push(`<div><strong>nbf</strong> (有効開始): ${payload.nbf} → ${formatJST(payload.nbf)}</div>`);
+  if (payload.iss) claims.push(`<div><strong>iss</strong> (発行者): ${String(payload.iss).replace(/</g,'&lt;')}</div>`);
+  if (payload.sub) claims.push(`<div><strong>sub</strong> (主体): ${String(payload.sub).replace(/</g,'&lt;')}</div>`);
+  if (payload.aud) claims.push(`<div><strong>aud</strong> (対象): ${String(payload.aud).replace(/</g,'&lt;')}</div>`);
+
+  if (payload.exp){
+    const now = Math.floor(Date.now()/1000);
+    if (payload.exp < now) claims.push(`<div class="text-red-600 font-semibold">⚠ exp 経過済み（期限切れ）</div>`);
+    else claims.push(`<div class="text-green-600">✓ exp 未到来（残 ${Math.floor((payload.exp - now)/60)} 分）</div>`);
+  }
+  document.getElementById('claims').innerHTML = claims.join('');
+}
+
+function process(){
+  const v = document.getElementById('jwt-input').value.trim();
+  if (!v){ showErr(''); document.getElementById('result').classList.add('hidden'); return; }
+  try {
+    const r = decodeJwt(v);
+    document.getElementById('header-out').textContent = JSON.stringify(r.header, null, 2);
+    document.getElementById('payload-out').textContent = JSON.stringify(r.payload, null, 2);
+    document.getElementById('signature-out').textContent = r.signature;
+    renderClaims(r.payload);
+    document.getElementById('result').classList.remove('hidden');
+    showErr('');
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({last: v, ts: Date.now()}));
+  } catch(e){
+    showErr('Invalid JWT: ' + e.message);
+  }
+}
+
+document.getElementById('jwt-input').addEventListener('input', process);
+document.getElementById('btn-sample').addEventListener('click', () => {
+  const header = btoa(JSON.stringify({alg:'HS256', typ:'JWT'})).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_');
+  const payload = btoa(JSON.stringify({sub:'1234567890', name:'Jane Doe', iat: Math.floor(Date.now()/1000) - 60, exp: Math.floor(Date.now()/1000) + 3600})).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_');
+  document.getElementById('jwt-input').value = `${header}.${payload}.demo-signature-not-verified`;
+  process();
+});
+document.getElementById('btn-clear').addEventListener('click', () => {
+  document.getElementById('jwt-input').value = '';
+  document.getElementById('result').classList.add('hidden');
+  showErr('');
+});
+
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+  if (saved && saved.last){
+    document.getElementById('jwt-input').value = saved.last;
+    process();
+  }
+} catch(e){}
+</script>
+</body>
+</html>
